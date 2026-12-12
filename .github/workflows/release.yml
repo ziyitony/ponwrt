@@ -26,12 +26,10 @@ jobs:
     name: Build ${{ matrix.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    environment: release
     strategy:
       fail-fast: false
       matrix:
         target:
-          - an7581
           - an7583
 
     steps:
@@ -86,17 +84,24 @@ jobs:
           ./scripts/kconfig.pl + \
             "configs/${{ matrix.target }}.config" \
             configs/release.config > .config
+          ./scripts/kconfig.pl + .config configs/nikki.config > .config.next
+          mv .config.next .config
           make defconfig
+          grep -qE '^CONFIG_PACKAGE_(kmod-dummy|mihomo-meta|nikki|luci-app-nikki)=y' .config \
+            || { echo "::error::nikki 相关配置未生效，检查 configs/nikki.config"; exit 1; }
+          echo "---- 关键配置确认 ----"
+          grep -E '^CONFIG_PACKAGE_(kmod-dummy|curl|yq|mihomo-meta|nikki|luci-app-nikki|luci-i18n-nikki-zh-cn)=' .config
 
       - name: Download sources
         run: make download -j"$(nproc)"
 
       - name: Build ${{ matrix.target }}
-        run: make -j"$(nproc)"
+        run: make -j"$(nproc)" || make -j1 V=s
 
       - name: Pack ${{ matrix.target }}
         run: |
-          mkdir release
+          mkdir -p release
+          cp .config "release/Config-ponwrt-${{ matrix.target }}.txt"
           tar --zstd -cf "release/ponwrt-${{ matrix.target }}.tar.zst" \
             -C bin/targets/airoha "${{ matrix.target }}"
 
@@ -104,7 +109,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ponwrt-${{ matrix.target }}
-          path: release/*.tar.zst
+          path: |
+            release/*.tar.zst
+            release/Config-*.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -136,6 +143,7 @@ jobs:
           args=(
             "$RELEASE_TAG"
             release/*.tar.zst
+            release/Config-*.txt
             release/sha256sums
             --repo "$GITHUB_REPOSITORY"
             --target "$GITHUB_SHA"
